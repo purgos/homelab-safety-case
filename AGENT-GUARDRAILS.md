@@ -12,9 +12,27 @@ SSO user (`claude-ai`) with its own password and TOTP, and a CA login method tha
 for a single principal, `ssh-ai`. Only I can complete that login. The certificate goes into a dedicated ssh-agent that
 only the agent's shells use, so it never holds my admin certificate (24 hours, separate login). When its certificate
 expires, every SSH command it runs fails with `Permission denied (publickey)` until I log it in again, and
-`ssh-cert-login-ai --off` cuts it off immediately. Host logs record `ID claude-ai@...`, so its actions are separate
-from mine. The CA host doesn't accept the agent's principal, so it can't reach the machine that issues its
-certificates. A break-glass key sits offline in the password manager.
+`ssh-cert-login-ai --off` cuts it off immediately. The CA host and the identity provider don't accept the agent's
+principal, so it can't reach the machines that decide who gets certificates.
+*Since 2026-11-30, a named login:* on 25 hosts the agent logs in as its own local account, `ai` (locked password,
+passwordless sudo), instead of `root`. Its shells pick that login automatically through an `ssh_config` `Match` block
+keyed on its dedicated agent socket, so my own shells and scheduled jobs are unchanged. Every sudo call is attributable
+in the journal (`ai : PWD=... COMMAND=...`), and on most hosts the journal is shipped to the log server, off the
+host the agent is root on. Hosts on classic sudo also keep a sudo I/O log; hosts on sudo-rs (Ubuntu 26.04) have only the journal lines,
+because sudo-rs has no I/O logging. An environment flag still gives the agent `root` for older scripts that assume it.
+That flag is an attribution aid, not a boundary: the certificate still allows `root` until root login is closed (see
+Known gaps). Before this, host logs said `root` for both of us, and shell history and sudo logs couldn't tell the agent
+from me. My own admin certificate got the same treatment: a certificate-only named login with no `authorized_keys`, on
+24 hosts (23 created fresh, plus one pre-existing account converted in place); one more host is held for now. Write-up: `architecture/2026-11-30-named-logins-and-break-glass.md`.
+*Break-glass (2026-11-30):* certificates come from an identity provider hosted in the cloud, so an outage there would
+leave no way to mint any certificate, mine included. One passphrase-protected ed25519 key (plus a spare) is
+installed as a last-resort login on 26 hosts, through a dedicated break-glass account with sudo. On a few hosts without
+sudo the key goes into root's `authorized_keys`, and only where sshd already allows root key logins. Each key line is
+restricted with `from=` to the LAN (to my devices' tailnet addresses on the cloud hosts). On the hosts that ship their
+journal to the log server, an alert fires on any use of the break-glass keys or any attempt from outside the allowed
+sources. The agent may *request* a break-glass login through a popup helper, but I type the
+passphrase into a GUI dialog myself, and it never passes through the agent. This barrier is policy plus the
+passphrase, not a technical wall: see Known gaps.
 *Why:* a gate that depends on the agent following instructions isn't a gate. This one holds even if an agent
 ignores every other rule on this page.
 
@@ -73,15 +91,31 @@ A safety case that has no weaknesses in it isn't being honest. These are mine:
   the CA host to *refuse* the agent succeeded instead. Old SSH keys on my desktop had no passphrase, and some hosts
   still accepted them. The agent runs as my Linux user, so it could read those files and skip the login gate
   entirely. *Mitigated the same day:* every key got a passphrase, and a re-test with only the agent's certificate is
-  refused. Still open: removing those keys from the hosts and finishing their move to certificates. Until then, a key
-  I load into my own ssh-agent is reachable by the AI (next item). Write-up:
+  refused. *Fixed 2026-11-27:* the static keys were removed from the hosts, apart from the deliberate break-glass keys.
+  A key I load into my own ssh-agent is still reachable by the AI (next item). Write-up:
   `incidents/2026-11-20-static-ssh-keys-bypass-cert-gate.md`.
 - **The agent runs as my Unix user.** Its separate ssh-agent is a default, not a wall: it could point at mine if it
   chose to. The same goes for the sops deny rules (rule 2): my age key is a file my user can read. *Planned fix:* move
   the agents to their own VM, which holds none of my keys, files or sessions. Fleet access there comes only from a
   forwarded socket to the AI-only ssh-agent, so it exists only while I'm attached.
-- **Separate identity, same privileges.** On the fleet, the agent logs in as root under its own ID. That's
-  accountability, not least privilege. Rules 3 and 4 are still instructions, not enforcement. Progress elsewhere: the
+- **The break-glass key is reachable by the agent's Unix user (2026-11-30).** The agent runs as my Unix user on the
+  same workstation, so it can read the encrypted break-glass key file, and it could use the key if I loaded it into
+  any agent socket it can reach. What stops it is the strong passphrase (against offline guessing) plus a written
+  rule in the agent instruction files: it doesn't touch the key unless I ask, and then only through the popup where I
+  type the passphrase. That's policy, not a wall. A second factor for break-glass logins (TOTP with scratch codes,
+  through PAM) was designed and reviewed, then dropped: on the path you use when everything else is broken, every extra
+  moving part is another way to stay locked out.
+- **I traded an approval gate for a log (2026-11-30).** The agent's key used to be confirm-on-use, so every SSH
+  connection raised a popup. The popup named the key (a temporary file path) and never the destination host, because
+  the agent protocol doesn't tell the confirm dialog where the connection is going. Approving dozens of popups that
+  can't say what they're for isn't oversight, it's a reflex. I replaced it with an auto-approve helper that records
+  every approval and still refuses to answer passphrase prompts. That's a weaker control than a real per-use approval:
+  I now find out *after* a connection, from a log, rather than before.
+- **Separate identity, same privileges.** On the fleet, the agent logs in under its own ID and, since 2026-11-30, its
+  own `ai` account, but that account has passwordless sudo. That's accountability, not least privilege. Rules 3 and 4
+  are still instructions, not enforcement. Its certificate also still allows `root` logins: closing root login
+  fleet-wide waits on a few automated jobs (certificate push, backups, mounts) that still log in as root. Progress
+  elsewhere: the
   dashboard's Proxmox API token, which had full root rights, was replaced with a privilege-separated read-only
   (`PVEAuditor`) token. New agent access is granted without sudo (one desktop accepts the agent's principal as a plain
   user shell).
@@ -90,6 +124,7 @@ A safety case that has no weaknesses in it isn't being honest. These are mine:
   internet access. Egress filtering for the agent VM is on the list.
 - **No sandbox for exploratory work.** Agents debug directly against production hosts.
 
-Next steps: remove the old static keys from the hosts and finish moving every host to certificates; build the agent
+Next steps: move the automated jobs that still log in as root (certificate push, backups, mounts) to their own
+accounts so root login can be closed; build the agent
 VM (above); a read-only account for the agent's diagnostic work, with root needing a separate login from me; and
 egress rules for the agent VM.
