@@ -83,6 +83,19 @@ after a quiet week") to a shared calendar, so loose ends don't depend on anyone'
 I set the architecture, security goals and priorities. Agents do the work, and I review, test and take
 responsibility for what ships.
 
+## Human review of commands (practice, not a boundary)
+
+When an agent proposes a command, I check the destination host and recognizable risk markers (`sudo`,
+`.ssh`, script paths, hostnames) and have stopped agents going down wrong paths. I have not routinely
+traced the full effect of every command. Keyword and destination checks are useful tripwires; they are
+not semantic command review and not a security boundary.
+
+The repo instructions now ask for more: read-only diagnosis and procedure lookup first; a pause before
+any live change to present the host, exact command, plain-language effect, verification and rollback;
+and inspection of the underlying script or payload when a command is only a wrapper. That is written
+policy as of 2026-12-06, not yet consistent practice, and it still depends on the agent and on me
+following it. It does not replace the technical controls above.
+
 ## Known gaps
 
 A safety case that has no weaknesses in it isn't being honest. These are mine:
@@ -118,7 +131,8 @@ A safety case that has no weaknesses in it isn't being honest. These are mine:
   elsewhere: the
   dashboard's Proxmox API token, which had full root rights, was replaced with a privilege-separated read-only
   (`PVEAuditor`) token. New agent access is granted without sudo (one desktop accepts the agent's principal as a plain
-  user shell).
+  user shell). *Planned, not built:* a read-only diagnostic identity (no sudo) as the default, with production
+  changes requiring a separately granted, per-change path (see Next steps and the agent-VM plan in the ops repo).
 - **Outbound access isn't restricted.** Inbound is default-deny, but nothing limits what the agent's machine can reach
   on the internet. In the OpenAI–Hugging Face incident (2026), agents turned one service's outbound requests into
   internet access. Egress filtering for the agent VM is on the list.
@@ -126,5 +140,7 @@ A safety case that has no weaknesses in it isn't being honest. These are mine:
 
 Next steps: move the automated jobs that still log in as root (certificate push, backups, mounts) to their own
 accounts so root login can be closed; build the agent
-VM (above); a read-only account for the agent's diagnostic work, with root needing a separate login from me; and
-egress rules for the agent VM.
+VM (above); and egress rules for the agent VM. The piece that would actually limit what an error can do, as opposed
+to better prompts, human review, SSH confirmation, or after-the-fact logs: a read-only diagnostic identity for the
+agent with no sudo, plus a separately granted per-change path for production changes, folded into the agent-VM
+rollout. Prompts and review reduce mistakes; only the OS/SSH layer can prevent them.
