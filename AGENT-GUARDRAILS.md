@@ -85,16 +85,56 @@ responsibility for what ships.
 
 ## Human review of commands (practice, not a boundary)
 
-When an agent proposes a command, I check the destination host and recognizable risk markers (`sudo`,
-`.ssh`, script paths, hostnames) and have stopped agents going down wrong paths. I have not routinely
-traced the full effect of every command. Keyword and destination checks are useful tripwires; they are
-not semantic command review and not a security boundary.
+Reviewing an agent's command is harder than reviewing one I wrote myself. An agent will often bundle
+inspection, the change and verification into a single dense shell one-liner, so the effect I am being
+asked to approve is not visible in the text I am reading. I have checked destination hosts and
+recognizable risk markers (`sudo`, `.ssh`, script paths, hostnames) and have stopped agents going
+down wrong paths. Those checks are useful tripwires; they are not proof that I understood every
+effect, and they are not a security boundary.
 
-The repo instructions now ask for more: read-only diagnosis and procedure lookup first; a pause before
-any live change to present the host, exact command, plain-language effect, verification and rollback;
-and inspection of the underlying script or payload when a command is only a wrapper. That is written
-policy as of 2026-12-06, not yet consistent practice, and it still depends on the agent and on me
-following it. It does not replace the technical controls above.
+The repo instructions now ask for more, and I am trying to hold to it: read-only diagnosis and
+procedure lookup first; a pause before any live change to present the host, exact command,
+plain-language effect, verification and rollback; and inspection of the underlying script or payload
+when a command is only a wrapper. That is written policy as of 2026-12-06, not yet consistent
+practice, and it still depends on the agent and on me following it. It does not replace the
+technical controls above.
+
+Preferred workflow for a live change: **inspect → explain → one auditable change → verify →
+continue**. Do not bundle diagnosis, mutation and verification into one opaque command. Prefer one
+understandable change per command, with its result visible before deciding the next step. Avoid long
+chains, pipelines, substitutions and one-liners that hide multiple side effects merely to save tool
+calls. If several steps genuinely must be atomic, the agent must explain why, show the complete
+script or payload and its effects before execution, and give a way to verify the outcome. Read-only
+investigation stays efficient; this is about making consequential changes reviewable, not about
+approving every status check.
+
+When a command is only a wrapper (a script, a Python snippet, a pipeline into a shell, an API
+request), the agent shows the relevant script, payload or diff and explains its actual effects and
+targets before running it. Presenting only the harmless-looking wrapper command is not acceptable.
+If its effects cannot be established, the agent stops.
+
+### Per-host SSH confirmation popups
+
+The AI's SSH certificate is confirm-on-use, so each connection raises a popup. These popups are
+valuable, but they confirm access to a host, not approval of every command subsequently run there:
+an SSH-connection approval, a "yes", or any earlier approval is not approval of later or different
+changes. The popups used to name only the key (a temporary file path) and never the destination,
+because the agent protocol does not tell the confirm dialog where the connection is going; approving
+dozens of popups that cannot say what they are for is a reflex, not oversight.
+
+As of 2026-12-06 the AI-cert path (`ai-agent-askpass`) shows a KDE dialog naming the machine
+(alias plus resolved IP) for each confirm-on-use prompt and denies on Cancel, timeout or failure;
+the repo implementation and its tests (5/5) confirm this. The break-glass passphrase path
+(`key-askpass`, used by `bg-ssh`/`key-ssh`/`git-keyed`) gained the same "Machine:" line in the
+repo and passes its tests (10/10), but its installed copy at `~/.local/bin/key-askpass` is still
+the older version, so the live behavior there is not yet the improved one. Showing the requested
+alias and destination IP across that shared popup path is therefore implemented and tested in the
+repo but not yet deployed to the installed copy; treat it as in progress, not as a working control,
+until the installed copy is updated and re-tested.
+
+None of these — a displayed name, a popup, an instruction, or an audit log — is a privilege
+boundary. They are review aids. A name shown in a dialog can be wrong or spoofed by a misconfigured
+alias, and a log only records what happened after the fact.
 
 ## Known gaps
 
@@ -118,12 +158,16 @@ A safety case that has no weaknesses in it isn't being honest. These are mine:
   type the passphrase. That's policy, not a wall. A second factor for break-glass logins (TOTP with scratch codes,
   through PAM) was designed and reviewed, then dropped: on the path you use when everything else is broken, every extra
   moving part is another way to stay locked out.
-- **I traded an approval gate for a log (2026-11-30).** The agent's key used to be confirm-on-use, so every SSH
-  connection raised a popup. The popup named the key (a temporary file path) and never the destination host, because
-  the agent protocol doesn't tell the confirm dialog where the connection is going. Approving dozens of popups that
-  can't say what they're for isn't oversight, it's a reflex. I replaced it with an auto-approve helper that records
-  every approval and still refuses to answer passphrase prompts. That's a weaker control than a real per-use approval:
-  I now find out *after* a connection, from a log, rather than before.
+- **I traded an approval gate for a log (2026-11-30), partially recovered (2026-12-06).** The agent's key
+  used to be confirm-on-use, so every SSH connection raised a popup. The popup named the key (a temporary file path)
+  and never the destination host, because the agent protocol doesn't tell the confirm dialog where the connection is
+  going. Approving dozens of popups that can't say what they're for isn't oversight, it's a reflex. I replaced it
+  with an auto-approve helper that records every approval and still refuses to answer passphrase prompts. That's a
+  weaker control than a real per-use approval: I now find out *after* a connection, from a log, rather than before.
+  As of 2026-12-06 the AI-cert path shows a KDE dialog naming the machine (alias plus IP) instead of silently
+  approving, so the popup is back but it still confirms access, not the command. The break-glass passphrase path
+  gained the same display in the repo but its installed copy is stale. Either way, a popup is a review aid, not a
+  boundary: it depends on me reading it and on the alias being right.
 - **Separate identity, same privileges.** On the fleet, the agent logs in under its own ID and, since 2026-11-30, its
   own `ai` account, but that account has passwordless sudo. That's accountability, not least privilege. Rules 3 and 4
   are still instructions, not enforcement. Its certificate also still allows `root` logins: closing root login
