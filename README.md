@@ -20,7 +20,7 @@ the evidence for mine, including the parts where it went wrong.
 |---|---|
 | [`AGENT-GUARDRAILS.md`](AGENT-GUARDRAILS.md) | How I supervise AI coding agents that have shell access to real infrastructure, including the gaps I know about. |
 | [`architecture/`](architecture/) | Design write-ups: zero inbound port forwards, a default-deny tailnet ACL, an SSH certificate authority with 24-hour certs, named per-actor SSH logins with a break-glass key, CrowdSec, tailnet-only HTTPS, backups with restore drills, and getting live secrets out of the repo with sops. |
-| [`incidents/`](incidents/) | 21 selected incident and security write-ups out of 155+ in the private repo. |
+| [`incidents/`](incidents/) | 22 selected incident and security write-ups out of 155+ in the private repo. |
 | [`scripts/`](scripts/) | Tooling: a daily CISA KEV watcher, a VM hardening script with its runbook, a cloud restore drill, and a pre-commit check that caught `.gitignore` rules silently going stale. |
 
 ## Good places to start
